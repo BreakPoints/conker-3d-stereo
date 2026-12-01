@@ -53,7 +53,7 @@ namespace {
     // built from a camera that isn't the one being played), where the game's sprite
     // depths come from the parked world. RT64's rectangles then use the scene's focus
     // depth (the auto-convergence loop's) instead of their own.
-    constexpr uint32_t g_ex_setstereoscripted_v1 = 0x000034;
+    constexpr uint32_t g_ex_setstereoscripted_v1 = 0x000036;
     constexpr uint32_t conker_stereo_world_id = 0x434B0001;
     // G_EX_ID_AUTO (tools/rt64/include/rt64_extended_gbi.h): the group ID that keeps a
     // projection out of the stereo shift while still letting RT64 pair it with last
