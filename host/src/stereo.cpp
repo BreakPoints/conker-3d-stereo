@@ -55,6 +55,11 @@ namespace {
     // depth (the auto-convergence loop's) instead of their own.
     constexpr uint32_t g_ex_setstereoscripted_v1 = 0x000036;
     constexpr uint32_t conker_stereo_world_id = 0x434B0001;
+    // The backdrop's own tag (RT64's conkerStereoBackdropMatrixId): shifted like the
+    // world, but kept out of findStereoWorldCamera, which would otherwise pick the
+    // backdrop's per-sector projection over the real camera (same scissor area, earlier
+    // in the frame) and feed auto-convergence the wrong view.
+    constexpr uint32_t conker_stereo_backdrop_id = 0x434B0002;
     // G_EX_ID_AUTO (tools/rt64/include/rt64_extended_gbi.h): the group ID that keeps a
     // projection out of the stereo shift while still letting RT64 pair it with last
     // frame's and interpolate it. G_EX_ID_IGNORE (0) would also keep it flat, but it
@@ -201,6 +206,28 @@ extern "C" void conker_stereo_world_begin(uint8_t* rdram, recomp_context* ctx) {
     if (scriptedLog && ((scriptedLogCount++ % 60) == 0)) {
         std::fprintf(stderr, "[host] scripted %d\n", scripted ? 1 : 0);
     }
+}
+
+// func_15111AF4 draws the backdrop (sky and distant scenery) in the per-camera stage
+// dispatch, which runs inside the frame clear - before the camera setup (func_1515D6D0)
+// that makes the world tag the base of the projection stack. Its own G_MTX projection
+// load therefore captures an untagged group, and RT64 leaves it flat at screen depth
+// while the tagged world around it shifts. Push the backdrop's own tag around that load
+// so it gets the shift too: its vertices sit on a shell of fixed radius around the
+// camera, far behind the convergence plane, so they read as background. In this
+// function the display list pointer is $s0 (the caller's $a0), and it points at the
+// next free slot just before the projection load is written.
+extern "C" void conker_stereo_backdrop_begin(uint8_t* rdram, recomp_context* ctx) {
+    gpr dl = ctx->r16;
+    put_projection_group(rdram, dl, conker_stereo_backdrop_id, true, camera_interpolation_params);
+    ctx->r16 = dl;
+}
+
+// After both of the backdrop's G_MTX loads have been written and $s0 has moved past them.
+extern "C" void conker_stereo_backdrop_end(uint8_t* rdram, recomp_context* ctx) {
+    gpr dl = ctx->r16;
+    put_projection_pop(rdram, dl);
+    ctx->r16 = dl;
 }
 
 // func_1510B7B4 reloads the world camera's view and projection from the camera record

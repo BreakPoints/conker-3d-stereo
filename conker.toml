@@ -578,6 +578,38 @@ func = "func_1515D6D0"
 before_vram = 0x1515D6D4
 text = "{ extern void conker_stereo_world_begin(uint8_t*, recomp_context*); conker_stereo_world_begin(rdram, ctx); }"
 
+# Stereo: the backdrop (sky and distant scenery) is drawn by func_15111AF4 in the
+# per-camera stage dispatch, which runs inside the frame clear - before the camera
+# setup that makes the world tag the base of the projection stack (func_1515D6D0).
+# Its own G_MTX projection load therefore captures an untagged group and stays flat
+# at screen depth while the tagged world around it shifts. Push the backdrop's own tag
+# (not the world's: it must stay out of auto-convergence's camera search) around that
+# load so the backdrop gets the shift too: its vertices sit on a shell of fixed radius
+# around the camera, far behind the convergence plane (host/src/stereo.cpp).
+[[patches.hook]]
+func = "func_15111AF4"
+before_vram = 0x15111EFC
+text = "{ extern void conker_stereo_backdrop_begin(uint8_t*, recomp_context*); conker_stereo_backdrop_begin(rdram, ctx); }"
+
+[[patches.hook]]
+func = "func_15111AF4"
+before_vram = 0x15111F54
+text = "{ extern void conker_stereo_backdrop_end(uint8_t*, recomp_context*); conker_stereo_backdrop_end(rdram, ctx); }"
+
+# Stereo: some levels' backdrop is drawn by func_150D1810 instead of func_15111AF4 - the
+# per-camera stage dispatch in the frame clear picks one or the other from a table (D_800891D8)
+# indexed by a stage byte. It loads its own projection from the same per-sector matrix table
+# and the same modelview, so it needs the same tag around its G_MTX loads; $s0 is its display
+# list pointer there too (host/src/stereo.cpp).
+[[patches.hook]]
+func = "func_150D1810"
+before_vram = 0x150D19F4
+text = "{ extern void conker_stereo_backdrop_begin(uint8_t*, recomp_context*); conker_stereo_backdrop_begin(rdram, ctx); }"
+[[patches.hook]]
+func = "func_150D1810"
+before_vram = 0x150D1A4C
+text = "{ extern void conker_stereo_backdrop_end(uint8_t*, recomp_context*); conker_stereo_backdrop_end(rdram, ctx); }"
+
 # The shadow's silhouette texture (func_15184FA4) is rendered through a light camera
 # before the decal samples it. Wrap the pass in an untagged projection group so the
 # stereo shift never reaches it: the decal samples the same texture coordinates in

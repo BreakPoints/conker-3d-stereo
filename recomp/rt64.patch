@@ -3058,7 +3058,7 @@ index 778e08b..f53d597 100644
          void updatePerspective(const hlslpp::float4x4 &prevTransform, const hlslpp::float4x4 &curTransform, uint8_t perspInterpolation);
  
 diff --git a/src/hle/rt64_rsp.cpp b/src/hle/rt64_rsp.cpp
-index 1da2550..19b2276 100644
+index 1da2550..b31cd36 100644
 --- a/src/hle/rt64_rsp.cpp
 +++ b/src/hle/rt64_rsp.cpp
 @@ -4,7 +4,13 @@
@@ -3084,7 +3084,29 @@ index 1da2550..19b2276 100644
          clipRatios[0] = 1;
          clipRatios[1] = 1;
          clipRatios[2] = -1;
-@@ -165,6 +173,12 @@ namespace RT64 {
+@@ -142,7 +150,20 @@ namespace RT64 {
+             if (params & loadMask) {
+                 viewProjMatrix = floatMatrix;
+ 
+-                if (isMatrixViewProj(floatMatrix)) {
++                // Conker: the backdrop's per-sector matrix is a combined view-projection whose [3][3]
++                // element is 0, so isMatrixViewProj() rejects it and RT64 would store it as a bare
++                // projection with an identity view. The stereo shear would then be applied in the
++                // backdrop's local basis instead of view space, which reads as the sky shrinking/
++                // flattening at +/-90 degrees and flipping at 180. A combined VP is recognised by its
++                // perspective divide (column 3) being rotated off a single axis; force the decomposition
++                // for the backdrop group so the shear lands on the axis-aligned projection and the real
++                // view rotation, exactly like the world camera (which reaches RT64 via G_MW_MATRIX).
++                const uint32_t grpId = extended.viewProjMatrixIdStack[extended.viewProjMatrixIdStackSize - 1].matrixId;
++                float d0 = std::abs(floatMatrix[0][3]);
++                float d1 = std::abs(floatMatrix[1][3]);
++                float d2 = std::abs(floatMatrix[2][3]);
++                const bool rotatedDivide = ((d0 > 1e-4f) + (d1 > 1e-4f) + (d2 > 1e-4f)) >= 2;
++                if (isMatrixViewProj(floatMatrix) || ((grpId == 0x434B0002u) && rotatedDivide)) {
+                     matrixDecomposeViewProj(floatMatrix, viewMatrix, projMatrix);
+                 }
+                 else {
+@@ -165,7 +186,14 @@ namespace RT64 {
              projectionMatrixPhysicalAddress = fromSegmentedMasked(address);
              projectionMatrixChanged = true;
              projectionMatrixInversed = false;
@@ -3095,9 +3117,11 @@ index 1da2550..19b2276 100644
 +            extended.projectionGroupStack[projectionMatrixStackSize - 1] = extended.viewProjMatrixIdStack[extended.viewProjMatrixIdStackSize - 1];
 +            extended.projectionGroupChanged = true;
          }
++
          // Modelview matrix.
          else {
-@@ -224,6 +238,7 @@ namespace RT64 {
+             if ((params & pushMask) && (modelMatrixStackSize < RSP_MATRIX_STACK_SIZE)) {
+@@ -224,6 +252,7 @@ namespace RT64 {
              invViewProjMatrixStack[projectionMatrixStackSize] = invViewProjMatrixStack[projectionMatrixStackSize - 1];
              projectionMatrixSegmentedAddressStack[projectionMatrixStackSize] = projectionMatrixSegmentedAddressStack[projectionMatrixStackSize - 1];
              projectionMatrixPhysicalAddressStack[projectionMatrixStackSize] = projectionMatrixPhysicalAddressStack[projectionMatrixStackSize - 1];
@@ -3105,7 +3129,7 @@ index 1da2550..19b2276 100644
              projectionMatrixStackSize++;
          }
      }
-@@ -234,6 +249,7 @@ namespace RT64 {
+@@ -234,6 +263,7 @@ namespace RT64 {
              modelViewProjChanged = true;
              projectionMatrixChanged = true;
              projectionMatrixInversed = false;
@@ -3113,7 +3137,7 @@ index 1da2550..19b2276 100644
          }
      }
      
-@@ -427,6 +443,215 @@ namespace RT64 {
+@@ -427,6 +457,215 @@ namespace RT64 {
          setVertexCommon<false, sizeof(VertexEXV1)>(rdramAddress, dstIndex, dstIndex + vtxCount);
      }
  
@@ -3329,7 +3353,7 @@ index 1da2550..19b2276 100644
      void RSP::setVertexColorPD(uint32_t address) {
          vertexColorPDAddress = fromSegmentedMasked(address);
      }
-@@ -451,10 +676,11 @@ namespace RT64 {
+@@ -451,10 +690,11 @@ namespace RT64 {
      void RSP::addCurrentProjection(Projection::Type type) {
          const int workloadCursor = state->ext.workloadQueue->writeCursor;
          Workload &workload = state->ext.workloadQueue->workloads[workloadCursor];
@@ -3344,7 +3368,7 @@ index 1da2550..19b2276 100644
          }
  
          FramebufferPair &fbPair = workload.fbPairs[workload.currentFramebufferPairIndex()];
-@@ -471,6 +697,8 @@ namespace RT64 {
+@@ -471,6 +711,8 @@ namespace RT64 {
              drawData.viewProjTransformGroups.emplace_back(extended.curViewProjMatrixIdGroupIndex);
              drawData.rspViewports.emplace_back(viewportStack[viewportStackSize - 1]);
              drawData.viewportOrigins.emplace_back(extended.viewportOriginStack[viewportStackSize - 1]);
@@ -3353,7 +3377,7 @@ index 1da2550..19b2276 100644
  
              for (uint32_t j = 0; j < 4; j++) {
                  drawData.viewportClipRatios.emplace_back(clipRatios[j]);
-@@ -506,13 +734,18 @@ namespace RT64 {
+@@ -506,13 +748,18 @@ namespace RT64 {
          const int workloadCursor = state->ext.workloadQueue->writeCursor;
          Workload &workload = state->ext.workloadQueue->workloads[workloadCursor];
  
@@ -3373,7 +3397,7 @@ index 1da2550..19b2276 100644
          // ModelViewProj is only updated when a vertex is processed and the flag is enabled.
          auto &worldTransforms = workload.drawData.worldTransforms;
          auto &worldTransformGroups = workload.drawData.worldTransformGroups;
-@@ -520,6 +753,12 @@ namespace RT64 {
+@@ -520,6 +767,12 @@ namespace RT64 {
          auto &worldTransformPhysicalAddresses = workload.drawData.worldTransformPhysicalAddresses;
          auto &worldTransformVertexIndices = workload.drawData.worldTransformVertexIndices;
          bool addWorldTransform = (modelViewProjChanged || modelViewProjInserted);
@@ -3386,7 +3410,7 @@ index 1da2550..19b2276 100644
          if (modelViewProjChanged) {
              computeModelViewProj();
              curTransformIndex = static_cast<uint16_t>(worldTransforms.size());
-@@ -731,6 +970,22 @@ namespace RT64 {
+@@ -731,6 +984,22 @@ namespace RT64 {
                  tcFloats.emplace_back((float)((double)((vertices[i].s) * TextureSc) / Divisor));
                  tcFloats.emplace_back((float)((double)((vertices[i].t) * TextureTc) / Divisor));
              }
@@ -3409,7 +3433,7 @@ index 1da2550..19b2276 100644
          }
      }
  
-@@ -841,7 +1096,12 @@ namespace RT64 {
+@@ -841,7 +1110,12 @@ namespace RT64 {
          const uint32_t globalIndex = indices[vtxIndex];
          const float screenZ = workload.drawData.posScreen[globalIndex][2] * DepthRange;
          const float zValueFloat = zValue / 65536.0f;
@@ -3423,7 +3447,7 @@ index 1da2550..19b2276 100644
              const uint32_t rdramAddress = fromSegmentedMasked(branchDl);
              *dl = reinterpret_cast<DisplayList *>(state->fromRDRAM(rdramAddress)) - 1;
          }
-@@ -910,6 +1170,36 @@ namespace RT64 {
+@@ -910,6 +1184,36 @@ namespace RT64 {
          viewport.translate.y = float(vp->vtrans[0] + offy) / 4.0f;
          viewport.translate.z = float(vp->vtrans[3]) / DepthRange;
          extended.viewportOriginStack[viewportStackSize - 1] = ori;
@@ -3460,7 +3484,7 @@ index 1da2550..19b2276 100644
          viewportChanged = true;
      }
  
-@@ -917,6 +1207,8 @@ namespace RT64 {
+@@ -917,6 +1221,8 @@ namespace RT64 {
          if (viewportStackSize < RSP_EXTENDED_STACK_SIZE) {
              viewportStack[viewportStackSize] = viewportStack[viewportStackSize - 1];
              extended.viewportOriginStack[viewportStackSize] = extended.viewportOriginStack[viewportStackSize - 1];
@@ -3469,7 +3493,7 @@ index 1da2550..19b2276 100644
              viewportStackSize++;
          }
      }
-@@ -1152,6 +1444,16 @@ namespace RT64 {
+@@ -1152,6 +1458,16 @@ namespace RT64 {
  
              const interop::RSPViewport &viewport = viewportStack[viewportStackSize - 1];
              const FixedRect viewportClipRect = viewport.rect(clipRatios.data());
@@ -3486,7 +3510,7 @@ index 1da2550..19b2276 100644
              drawRect = viewportClipRect.intersection(scissorRect.intersection(drawRect));
              if (!drawRect.isNull()) {
                  fbPair.drawColorRect.merge(drawRect);
-@@ -1282,6 +1584,8 @@ namespace RT64 {
+@@ -1282,6 +1598,8 @@ namespace RT64 {
          extended.viewProjMatrixIdStackSize = 1;
          extended.viewProjMatrixIdStackChanged = false;
          extended.curViewProjMatrixIdGroupIndex = 0;
@@ -5684,10 +5708,10 @@ index 0000000..98a71d9
 +    };
 +};
 diff --git a/src/render/rt64_projection_processor.cpp b/src/render/rt64_projection_processor.cpp
-index e842dcc..d3cb855 100644
+index e842dcc..21726a4 100644
 --- a/src/render/rt64_projection_processor.cpp
 +++ b/src/render/rt64_projection_processor.cpp
-@@ -4,17 +4,63 @@
+@@ -4,17 +4,74 @@
  
  #include "rt64_projection_processor.h"
  
@@ -5707,6 +5731,17 @@ index e842dcc..d3cb855 100644
 +    // untagged perspective projections stay mono); frames with no tag at all fall back
 +    // to shifting every perspective projection, as the port did before the tagging.
 +    constexpr uint32_t conkerStereoWorldMatrixId = 0x434B0001; // "CK" + version 1
++
++    // Conker: the backdrop (sky and distant scenery) is drawn by its own function, which
++    // loads a projection from the per-sector matrix table after the tagged camera setup,
++    // so its projection group captures no tag and would be left flat at screen depth
++    // while the world around it shifts. The host pushes this ID around that load (see
++    // conker_stereo_backdrop_begin/end in host/src/stereo.cpp) so the backdrop gets the
++    // shift too: its vertices sit on a shell of fixed radius around the camera, far
++    // behind the convergence plane, so they read as background. It is deliberately not
++    // the world ID: findStereoWorldCamera and auto-convergence's z row must keep using
++    // the real camera, not the backdrop's per-sector matrix.
++    constexpr uint32_t conkerStereoBackdropMatrixId = 0x434B0002; // "CK" + version 2
 +
      inline void adjustProjectionMatrix(interop::float4x4 &matrix, const float aspectRatioScale) {
          matrix[0][0] *= aspectRatioScale;
@@ -5752,7 +5787,7 @@ index e842dcc..d3cb855 100644
      // ProjectionProcessor
  
      ProjectionProcessor::ProjectionProcessor() { }
-@@ -41,16 +87,73 @@ namespace RT64 {
+@@ -41,16 +98,73 @@ namespace RT64 {
              drawData.prevViewProjTransforms = drawData.viewProjTransforms;
          }
  
@@ -5769,10 +5804,9 @@ index e842dcc..d3cb855 100644
          for (size_t s = 0; s < p.curFrame->orthographicScenes.size(); s++) {
 -            processScene(p, p.curFrame->orthographicScenes[s], s);
 +            processScene(p, p.curFrame->orthographicScenes[s], s, frameTagged);
-         }
-     }
- 
--    void ProjectionProcessor::processScene(const ProcessParams &p, const GameScene &scene, size_t sceneIndex) {
++        }
++    }
++
 +    bool ProjectionProcessor::frameHasStereoWorldProjection(const ProcessParams &p) {
 +        if (!p.stereoEnabled) {
 +            return false;
@@ -5791,11 +5825,12 @@ index e842dcc..d3cb855 100644
 +                    }
 +                }
 +            }
-+        }
+         }
 +
 +        return false;
-+    }
-+
+     }
+ 
+-    void ProjectionProcessor::processScene(const ProcessParams &p, const GameScene &scene, size_t sceneIndex) {
 +    bool ProjectionProcessor::findStereoWorldCamera(const GameFrame &frame, const WorkloadQueue &workloadQueue, hlslpp::float4x4 &view, hlslpp::float4x4 &proj) {
 +        float bestArea = -1.0f;
 +        for (const GameScene &scene : frame.perspectiveScenes) {
@@ -5829,7 +5864,7 @@ index e842dcc..d3cb855 100644
          for (size_t i = 0; i < scene.projections.size(); i++) {
              const GameIndices::Projection &sceneProj = scene.projections[i];
              Workload &workload = p.workloadQueue->workloads[sceneProj.workloadIndex];
-@@ -83,6 +186,9 @@ namespace RT64 {
+@@ -83,6 +197,9 @@ namespace RT64 {
              const uint32_t curProjGroupIndex = workload.drawData.viewProjTransformGroups[proj.transformsIndex];
              const TransformGroup &curProjGroup = workload.drawData.transformGroups[curProjGroupIndex];
              bool adjustAspectRatio = (curProjGroup.aspectMode == G_EX_ASPECT_ADJUST);
@@ -5839,7 +5874,7 @@ index e842dcc..d3cb855 100644
              if (curProjGroup.aspectMode == G_EX_ASPECT_AUTO) {
                  FixedRect intersectionRect = proj.scissorRect;
                  if (proj.usesViewport()) {
-@@ -92,13 +198,43 @@ namespace RT64 {
+@@ -92,13 +209,43 @@ namespace RT64 {
                  }
  
                  if (!intersectionRect.isEmpty()) {
@@ -5884,7 +5919,7 @@ index e842dcc..d3cb855 100644
              interop::float4x4 &viewMatrix = drawData.modViewTransforms[proj.transformsIndex];
              interop::float4x4 &projMatrix = drawData.modProjTransforms[proj.transformsIndex];
              interop::float4x4 &viewProjMatrix = drawData.modViewProjTransforms[proj.transformsIndex];
-@@ -112,17 +248,63 @@ namespace RT64 {
+@@ -112,17 +259,66 @@ namespace RT64 {
                  projMatrix = workload.debuggerCamera.projMatrix;
              }
  
@@ -5925,8 +5960,11 @@ index e842dcc..d3cb855 100644
 +            }
 +
 +            // Conker: a camera cut shows the new shot on every in-between frame, not a blend
-+            // of the two shots' cameras.
-+            const bool cameraCut = p.stereoCameraCut && (curProjGroup.matrixId == conkerStereoWorldMatrixId);
++            // of the two shots' cameras. The backdrop snaps with it too: its sectors (and
++            // their matrices) change with the shot, so blending the two shots' backdrops
++            // would smear the sky across the cut.
++            const bool cameraCut = p.stereoCameraCut && ((curProjGroup.matrixId == conkerStereoWorldMatrixId) ||
++                (curProjGroup.matrixId == conkerStereoBackdropMatrixId));
 +            if ((prevProjMatrix != nullptr) && (prevViewMatrix != nullptr) && (rigidBody != nullptr) && !cameraCut) {
                  const interop::float4x4 curViewTransform = viewMatrix;
                  const interop::float4x4 curProjTransform = projMatrix;
@@ -5953,7 +5991,7 @@ index e842dcc..d3cb855 100644
  
                  // We only interpolate the projection if the view matrix has been interpolated.
                  const bool interpolateProjection = rigidBody->lerpTranslation || rigidBody->lerpRotation;
-@@ -140,10 +322,134 @@ namespace RT64 {
+@@ -140,10 +336,148 @@ namespace RT64 {
                  prevProjTransform = projMatrix;
              }
  
@@ -5976,13 +6014,19 @@ index e842dcc..d3cb855 100644
 +            // projections only those get the shift; frames without a tag (for example
 +            // before the host hook runs) fall back to every perspective projection.
 +            const bool stereoProjection = p.stereoEnabled && (proj.type == Projection::Type::Perspective) &&
-+                ((curProjGroup.matrixId == conkerStereoWorldMatrixId) || !frameHasStereoWorldProjection);
++                ((curProjGroup.matrixId == conkerStereoWorldMatrixId || curProjGroup.matrixId == conkerStereoBackdropMatrixId) ||
++                !frameHasStereoWorldProjection);
++            // Conker: auto-convergence's depth inversion must use the real camera's z row, not
++            // the backdrop's per-sector matrix: the backdrop is drawn first with the same
++            // scissor, so it would win the largest-scissor race below. Untagged frames keep
++            // the old behavior (every perspective projection may feed it).
++            const bool stereoZRowSource = !frameHasStereoWorldProjection || (curProjGroup.matrixId == conkerStereoWorldMatrixId);
 +            if (stereoProjection) {
 +                // The z row of the world camera's projection, for auto-convergence's
 +                // depth inversion (it is the same for both eyes; the shear and the eye
 +                // offset below leave it untouched), plus its viewport z mapping.
 +                const float scissorArea = float(proj.scissorRect.width(true, true)) * float(proj.scissorRect.height(true, true));
-+                if (!stereoZRowValid || (scissorArea > stereoZArea)) {
++                if (stereoZRowSource && (!stereoZRowValid || (scissorArea > stereoZArea))) {
 +                    stereoZRow[0] = projMatrix[2][2];
 +                    stereoZRow[1] = projMatrix[3][2];
 +                    stereoZRow[2] = projMatrix[2][3];
@@ -6028,10 +6072,18 @@ index e842dcc..d3cb855 100644
 +                // The eye offset that puts the convergence plane on the screen is derived
 +                // from the live horizontal half-FoV: the projection's x scale is P00 =
 +                // 1/tan(half horizontal FoV), after RT64's widescreen aspect adjustment;
-+                // the shear above leaves it untouched.
++                // the shear above leaves it untouched. The backdrop gets none: its shell
++                // sits at a fixed radius around the camera that is nearer than the map's
++                // far edge, so at the scene's convergence its parallax (separation *
++                // (1 - convergence / z)) is smaller than the distant terrain's and it reads
++                // in front of the horizon, popping out near the screen edges where the
++                // shell's depth shrinks. With no eye offset the shear alone leaves it the
++                // uniform "at infinity" disparity that the world approaches as z grows:
++                // the sky sits behind all finite geometry.
++                const float groupConvergence = (curProjGroup.matrixId == conkerStereoBackdropMatrixId) ? 0.0f : p.stereoConvergence;
 +                const float tanHalfH = (std::abs(projMatrix[0][0]) > 1e-8f) ? (1.0f / projMatrix[0][0]) : 0.0f;
-+                if ((tanHalfH != 0.0f) && (p.stereoConvergence > 0.0f)) {
-+                    const float eyeBaseline = p.stereoSeparation * tanHalfH * p.stereoConvergence;
++                if ((tanHalfH != 0.0f) && (groupConvergence > 0.0f)) {
++                    const float eyeBaseline = p.stereoSeparation * tanHalfH * groupConvergence;
 +                    interop::float4x4 viewTranslation = interop::float4x4::identity();
 +                    // hlslpp follows HLSL's row-vector convention (clip = pos * view * proj),
 +                    // so the view-space translation applies after the view, on the right;
